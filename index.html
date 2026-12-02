@@ -47,7 +47,7 @@
     <dialog id="authDialog"><form method="dialog" id="authForm"><div class="modal-head"><div><p class="eyebrow">ADMIN ACCESS</p><h2>管理者登入</h2></div><button class="close-btn" value="cancel" type="submit" aria-label="關閉">×</button></div><p class="dialog-hint">登入後才能使用管理後台與維修工作台。這是介面展示用登入，請輸入任意帳號與密碼即可。</p><div class="demo-credentials"><b>展示用帳號</b><span>帳號：admin@example.com</span><span>密碼：FixFlow1234</span><small>僅供展示，尚未連接 Supabase Auth。</small></div><label>帳號<input name="email" type="email" required placeholder="admin@example.com" /></label><label>密碼<input name="password" type="password" required placeholder="至少 4 個字元" minlength="4" /></label><div class="modal-actions"><button class="secondary-btn" value="cancel" type="button" data-close-dialog="authDialog">取消</button><button class="primary-btn" value="default" type="submit">登入</button></div></form></dialog>
     <dialog id="infoDialog"><div class="detail-modal"><div class="modal-head"><div><p class="eyebrow">FIXFLOW</p><h2 id="infoTitle">提示</h2></div><button class="close-btn" id="infoCloseBtn" type="button" aria-label="關閉">×</button></div><p class="info-message" id="infoMessage"></p><div class="modal-actions"><button class="primary-btn" id="infoOkBtn" type="button">知道了</button></div></div></dialog>
     <script src="supabase-config.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <script src="app.js?v=auth1"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+    <script src="app.js?v=auth2"></script>
   </body>
 </html>
