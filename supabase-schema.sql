@@ -33,6 +33,21 @@ create table if not exists public.tickets (
   resolved_at timestamptz
 );
 
+-- Create a profile automatically after a Supabase Auth signup.
+create or replace function public.handle_new_user() returns trigger
+language plpgsql security definer set search_path = public
+as $$ begin
+  insert into public.profiles (id, full_name, role)
+  values (new.id, coalesce(new.raw_user_meta_data->>'full_name', split_part(new.email, '@', 1)), 'reporter')
+  on conflict (id) do nothing;
+  return new;
+end; $$;
+do $$ begin
+  if not exists (select 1 from pg_trigger where tgname = 'on_auth_user_created') then
+    create trigger on_auth_user_created after insert on auth.users for each row execute procedure public.handle_new_user();
+  end if;
+end $$;
+
 create index if not exists tickets_status_idx on public.tickets(status);
 create index if not exists tickets_created_at_idx on public.tickets(created_at desc);
 alter table public.profiles enable row level security;
@@ -50,6 +65,12 @@ do $$ begin
   end if;
   if not exists (select 1 from pg_policies where schemaname='public' and tablename='profiles' and policyname='Users can view profiles') then
     create policy "Users can view profiles" on public.profiles for select to authenticated using (true);
+  end if;
+  if not exists (select 1 from pg_policies where schemaname='public' and tablename='profiles' and policyname='Users can update own profile') then
+    create policy "Users can update own profile" on public.profiles for update to authenticated using (id = auth.uid()) with check (id = auth.uid());
+  end if;
+  if not exists (select 1 from pg_policies where schemaname='public' and tablename='profiles' and policyname='Admins can manage profiles') then
+    create policy "Admins can manage profiles" on public.profiles for update to authenticated using (exists (select 1 from public.profiles me where me.id = auth.uid() and me.role = 'admin')) with check (true);
   end if;
 end $$;
 

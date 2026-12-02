@@ -9,6 +9,9 @@
   var statusText = { pending: '待處理', in_progress: '處理中', resolved: '已完成' };
   var priorityText = { low: '低', medium: '一般', high: '高', urgent: '緊急' };
   var adminLoggedIn = false;
+  var supabaseClient = null;
+  var currentUser = null;
+  var currentProfile = null;
   var $ = function (selector) { return document.querySelector(selector); };
   var dashboard = $('#appContent').innerHTML;
 
@@ -16,6 +19,24 @@
   function closeDialog(id) { var el = document.getElementById(id); if (el && el.open) el.close('cancel'); }
   function info(title, message) { $('#infoTitle').textContent = title; $('#infoMessage').textContent = message; dialog('infoDialog'); }
   function toast(message) { var old = $('.toast'); if (old) old.remove(); var el = document.createElement('div'); el.className = 'toast'; el.textContent = message; document.body.appendChild(el); window.setTimeout(function () { if (el.parentNode) el.remove(); }, 2800); }
+  function hasSupabase() { return !!(window.supabase && window.FIXFLOW_CONFIG && window.FIXFLOW_CONFIG.url && window.FIXFLOW_CONFIG.anonKey && window.FIXFLOW_CONFIG.anonKey.indexOf('your-') !== 0); }
+  async function syncSession() {
+    if (!supabaseClient) return;
+    var result = await supabaseClient.auth.getSession();
+    currentUser = result.data && result.data.session ? result.data.session.user : null;
+    if (!currentUser) { adminLoggedIn = false; return; }
+    var profileResult = await supabaseClient.from('profiles').select('full_name,role').eq('id', currentUser.id).maybeSingle();
+    currentProfile = profileResult.data || null;
+    adminLoggedIn = !!(currentProfile && (currentProfile.role === 'admin' || currentProfile.role === 'technician'));
+  }
+  async function initSupabase() {
+    if (!hasSupabase()) return;
+    try {
+      supabaseClient = window.supabase.createClient(window.FIXFLOW_CONFIG.url, window.FIXFLOW_CONFIG.anonKey);
+      await syncSession();
+      supabaseClient.auth.onAuthStateChange(function () { setTimeout(syncSession, 0); });
+    } catch (error) { console.warn('Supabase 初始化失敗，使用展示模式', error); }
+  }
   function row(t) { return '<tr><td><div class="ticket-title"><span class="ticket-symbol">' + t.icon + '</span><div><div>' + t.title + '</div><small style="color:#a0aab0;font-weight:400">' + t.id + '</small></div></div></td><td>' + t.location + '</td><td><div class="person"><span class="mini-avatar">' + t.reporter.charAt(0) + '</span>' + t.reporter + '</div></td><td><span class="priority ' + t.priority + '">' + priorityText[t.priority] + '</span></td><td><span class="pill ' + t.status + '">' + statusText[t.status] + '</span></td><td>' + t.time + '</td><td><button class="row-menu" data-id="' + t.id + '" type="button">•••</button></td></tr>'; }
   function render() { var body = $('#ticketRows'); if (!body) return; var query = ($('#searchInput').value || '').toLowerCase(); var filter = $('#statusFilter').value; var shown = tickets.filter(function (t) { return (filter === 'all' || t.status === filter) && (t.title + t.location + t.reporter).toLowerCase().indexOf(query) >= 0; }); body.innerHTML = shown.map(row).join(''); $('#emptyState').hidden = shown.length > 0; $('#pendingCount').textContent = tickets.filter(function (t) { return t.status === 'pending'; }).length; $('#progressCount').textContent = tickets.filter(function (t) { return t.status === 'in_progress'; }).length; $('#doneCount').textContent = tickets.filter(function (t) { return t.status === 'resolved'; }).length; }
   function loginRequired(view) { if (!adminLoggedIn) { dialog('authDialog'); return true; } return false; }
@@ -46,11 +67,12 @@
   $('#profileBtn').addEventListener('click', function () { if (adminLoggedIn) info('林小安｜管理員', '目前為展示模式；重新整理頁面即可清除本次登入狀態。'); else dialog('authDialog'); }); $('#topProfileBtn').addEventListener('click', function () { $('#profileBtn').click(); });
   $('#helpBtn').addEventListener('click', function () { info('使用指南', '點選左側導覽切換工作區；新增報修可隨時按取消，報修列的 ⋯ 可查看詳情。'); }); $('#notificationBtn').addEventListener('click', function () { info('通知中心', '目前有 2 則更新：FX-1024 已被接手，FX-1021 已完成。'); });
   $('#ticketForm').addEventListener('submit', function (event) { event.preventDefault(); if (event.submitter && event.submitter.value === 'cancel') { closeDialog('ticketDialog'); return; } var form = new FormData(event.target); tickets.unshift({ id: 'FX-' + (1025 + tickets.length), title: form.get('title'), location: form.get('location'), reporter: '林小安', priority: form.get('priority'), status: 'pending', time: '剛剛', icon: '✦' }); event.target.reset(); closeDialog('ticketDialog'); toast('報修單已建立'); showView('dashboard'); });
-  $('#authForm').addEventListener('submit', function (event) { event.preventDefault(); if (event.submitter && event.submitter.value === 'cancel') { closeDialog('authDialog'); return; } adminLoggedIn = true; event.target.reset(); closeDialog('authDialog'); toast('管理者登入成功'); showView('admin'); });
+  $('#authForm').addEventListener('submit', async function (event) { event.preventDefault(); if (event.submitter && event.submitter.value === 'cancel') { closeDialog('authDialog'); return; } var form = new FormData(event.target); var email = form.get('email'); var password = form.get('password'); if (supabaseClient) { var result = await supabaseClient.auth.signInWithPassword({ email: email, password: password }); if (result.error) { info('登入失敗', result.error.message || '請確認 Email 與密碼。'); return; } await syncSession(); if (!adminLoggedIn) { await supabaseClient.auth.signOut(); info('權限不足', '此帳號目前不是管理員或維修人員，請由管理員設定角色後再登入。'); return; } event.target.reset(); closeDialog('authDialog'); toast('Supabase 管理者登入成功'); showView('admin'); } else { adminLoggedIn = true; event.target.reset(); closeDialog('authDialog'); toast('展示模式登入成功'); showView('admin'); } });
   $('#ticketRows').addEventListener('click', function (event) { var button = event.target.closest('[data-id]'); if (!button) return; var ticket = tickets.find(function (t) { return t.id === button.dataset.id; }); if (ticket) { $('#detailTitle').textContent = ticket.title; dialog('detailDialog'); } });
   $('#detailCloseBtn').addEventListener('click', function () { closeDialog('detailDialog'); });
   document.addEventListener('click', function (event) { var close = event.target.closest('[data-close-dialog]'); if (close) closeDialog(close.dataset.closeDialog); if (event.target.closest('#infoCloseBtn') || event.target.closest('#infoOkBtn')) closeDialog('infoDialog'); if (event.target.closest('[data-action="back-dashboard"]')) showView('dashboard'); if (event.target.closest('[data-action="cancel-settings"]')) showView('dashboard'); if (event.target.closest('[data-action="save-account"]')) { toast('帳號設定已暫存（展示模式）'); } if (event.target.closest('[data-action="add-member"]')) { info('新增管理者', '下一步接入 Supabase Auth 後，可在這裡輸入 Email、設定角色並寄送邀請。'); } if (event.target.closest('[data-action="edit-member"]')) { info('編輯成員', '可修改成員角色或停用帳號；目前為展示介面。'); } if (event.target.closest('.filter-btn')) { $('#statusFilter').focus(); toast('請選擇要查看的報修狀態'); } });
   ['detailDialog', 'ticketDialog', 'authDialog', 'infoDialog'].forEach(function (id) { var el = $('#' + id); el.addEventListener('click', function (event) { if (event.target === el) el.close('cancel'); }); });
   document.addEventListener('keydown', function (event) { if (event.key === 'Escape') document.querySelectorAll('dialog[open]').forEach(function (el) { el.close('cancel'); }); });
   render();
+  initSupabase();
 }());
