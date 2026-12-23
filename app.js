@@ -1,128 +1,47 @@
 (function () {
-  var tickets = [
-    { id: 'FX-1024', title: '3F 會議室投影機無法開機', location: '3F・會議室 A', reporter: '王大明', priority: 'high', status: 'in_progress', time: '10 分鐘前', icon: '▣' },
-    { id: 'FX-1023', title: '茶水間飲水機漏水', location: '2F・茶水間', reporter: '陳怡君', priority: 'urgent', status: 'pending', time: '35 分鐘前', icon: '♧' },
-    { id: 'FX-1022', title: '辦公區 A 冷氣異音', location: '5F・辦公區 A', reporter: '林小安', priority: 'medium', status: 'pending', time: '1 小時前', icon: '❄' },
-    { id: 'FX-1021', title: '影印機卡紙', location: '1F・行政櫃台', reporter: '張雅婷', priority: 'low', status: 'resolved', time: '昨天', icon: '▤' },
-    { id: 'FX-1020', title: '門禁感應器失效', location: 'B1・停車場入口', reporter: '李承翰', priority: 'high', status: 'resolved', time: '昨天', icon: '⌁' }
+  'use strict';
+  var config = window.FIXFLOW_CONFIG || {};
+  var token = localStorage.getItem('fixflow-access-token') || null;
+  var user = null, profile = null, tickets = [], activeView = 'dashboard';
+  var demoTickets = [
+    { id:'FX-1024',title:'3F 會議室投影機無法開機',location:'3F・會議室 A',reporter:'王大明',priority:'high',status:'in_progress',time:'展示資料',icon:'▣' },
+    { id:'FX-1023',title:'茶水間飲水機漏水',location:'2F・茶水間',reporter:'陳怡君',priority:'urgent',status:'pending',time:'展示資料',icon:'♧' }
   ];
-  var statusText = { pending: '待處理', in_progress: '處理中', resolved: '已完成' };
-  var priorityText = { low: '低', medium: '一般', high: '高', urgent: '緊急' };
-  var adminLoggedIn = false;
-  var supabaseClient = null;
-  var supabaseAccessToken = window.localStorage.getItem('fixflow-access-token') || null;
-  var currentUser = null;
-  var currentProfile = null;
-  var usingLiveTickets = false;
-  var $ = function (selector) { return document.querySelector(selector); };
-  var dashboard = $('#appContent').innerHTML;
-
-  function dialog(id) { var el = document.getElementById(id); if (el && !el.open) el.showModal(); }
-  function closeDialog(id) { var el = document.getElementById(id); if (el && el.open) el.close('cancel'); }
-  function info(title, message) { $('#infoTitle').textContent = title; $('#infoMessage').textContent = message; dialog('infoDialog'); }
-  function toast(message) { var old = $('.toast'); if (old) old.remove(); var el = document.createElement('div'); el.className = 'toast'; el.textContent = message; document.body.appendChild(el); window.setTimeout(function () { if (el.parentNode) el.remove(); }, 2800); }
-  function hasSupabase() { return !!(window.FIXFLOW_CONFIG && window.FIXFLOW_CONFIG.url && window.FIXFLOW_CONFIG.anonKey && window.FIXFLOW_CONFIG.anonKey.indexOf('your-') !== 0); }
-  function apiHeaders(token) { return { apikey: window.FIXFLOW_CONFIG.anonKey, Authorization: 'Bearer ' + (token || supabaseAccessToken || window.FIXFLOW_CONFIG.anonKey), 'Content-Type': 'application/json' }; }
-  async function supabaseUser() { if (!supabaseAccessToken) return null; var response = await fetch(window.FIXFLOW_CONFIG.url + '/auth/v1/user', { headers: apiHeaders() }); if (!response.ok) return null; return response.json(); }
-  function identityName() { return (currentProfile && currentProfile.full_name) || (currentUser && currentUser.email ? currentUser.email.split('@')[0] : '尚未登入'); }
-  function identityEmail() { return (currentUser && currentUser.email) || '請先登入 Supabase 帳號'; }
-  function identityRole() { return currentProfile && currentProfile.role === 'admin' ? '管理員' : currentProfile && currentProfile.role === 'technician' ? '維修人員' : '一般使用者'; }
-  function updateIdentityUI() {
-    var name = identityName();
-    var role = adminLoggedIn ? identityRole() : '未登入';
-    var profile = $('#profileBtn');
-    if (profile) { profile.querySelector('.avatar').textContent = name.charAt(0).toUpperCase(); profile.querySelector('strong').textContent = name; profile.querySelector('small').textContent = role; }
-    var topAvatar = $('#topProfileBtn'); if (topAvatar) topAvatar.textContent = name.charAt(0).toUpperCase();
-    var loginButton = $('#adminLoginBtn'); if (loginButton) loginButton.textContent = adminLoggedIn ? '✓ 已登入' : '🔐 管理者登入';
-  }
-  async function syncSession() {
-    if (!hasSupabase()) { updateIdentityUI(); return; }
-    currentUser = await supabaseUser();
-    if (!currentUser) { adminLoggedIn = false; currentProfile = null; usingLiveTickets = false; updateIdentityUI(); render(); return; }
-    var profileResponse = await fetch(window.FIXFLOW_CONFIG.url + '/rest/v1/profiles?select=full_name,role&id=eq.' + encodeURIComponent(currentUser.id), { headers: apiHeaders() });
-    var profileRows = profileResponse.ok ? await profileResponse.json() : [];
-    currentProfile = profileRows[0] || null;
-    adminLoggedIn = !!(currentProfile && (currentProfile.role === 'admin' || currentProfile.role === 'technician'));
-    updateIdentityUI();
-    await loadTickets();
-  }
-  async function loadTickets() {
-    if (!currentUser) return;
-    var query = '?select=id,ticket_no,title,description,location,priority,status,created_at,updated_at,resolved_at,reporter:profiles!tickets_reporter_id_fkey(full_name),assignee:profiles!tickets_assignee_id_fkey(full_name)&order=created_at.desc';
-    var response = await fetch(window.FIXFLOW_CONFIG.url + '/rest/v1/tickets' + query, { headers: apiHeaders() });
-    if (!response.ok) throw new Error('無法讀取 tickets 資料表（HTTP ' + response.status + '）');
-    var rows = await response.json();
-    tickets = rows.map(function (ticket) {
-      return {
-        id: ticket.ticket_no ? 'FX-' + ticket.ticket_no : ticket.id,
-        dbId: ticket.id,
-        title: ticket.title,
-        description: ticket.description || '',
-        location: ticket.location,
-        reporter: ticket.reporter && ticket.reporter.full_name || '未指定',
-        priority: ticket.priority,
-        status: ticket.status,
-        time: new Date(ticket.updated_at || ticket.created_at).toLocaleString('zh-TW'),
-        icon: '✦'
-      };
-    });
-    usingLiveTickets = true;
-    render();
-  }
-  async function initSupabase() {
-    if (!hasSupabase()) return;
-    try {
-      await syncSession();
-    } catch (error) { console.warn('Supabase 初始化失敗', error); updateIdentityUI(); info('資料庫連線提醒', error.message); }
-  }
-  function row(t) { return '<tr><td><div class="ticket-title"><span class="ticket-symbol">' + t.icon + '</span><div><div>' + t.title + '</div><small style="color:#a0aab0;font-weight:400">' + t.id + '</small></div></div></td><td>' + t.location + '</td><td><div class="person"><span class="mini-avatar">' + t.reporter.charAt(0) + '</span>' + t.reporter + '</div></td><td><span class="priority ' + t.priority + '">' + priorityText[t.priority] + '</span></td><td><span class="pill ' + t.status + '">' + statusText[t.status] + '</span></td><td>' + t.time + '</td><td><button class="row-menu" data-id="' + t.id + '" type="button">•••</button></td></tr>'; }
-  function render() { var body = $('#ticketRows'); if (!body) return; var query = ($('#searchInput').value || '').toLowerCase(); var filter = $('#statusFilter').value; var shown = tickets.filter(function (t) { return (filter === 'all' || t.status === filter) && (t.title + t.location + t.reporter).toLowerCase().indexOf(query) >= 0; }); body.innerHTML = shown.map(row).join(''); $('#emptyState').hidden = shown.length > 0; $('#pendingCount').textContent = tickets.filter(function (t) { return t.status === 'pending'; }).length; $('#progressCount').textContent = tickets.filter(function (t) { return t.status === 'in_progress'; }).length; $('#doneCount').textContent = tickets.filter(function (t) { return t.status === 'resolved'; }).length; }
-  function loginRequired(view) { if (!adminLoggedIn) { dialog('authDialog'); return true; } return false; }
-  function settingsView() {
-    return '<div class="view-heading"><div><p class="eyebrow">ADMIN SETTINGS</p><h1>帳號與權限</h1><p class="subheading">管理自己的登入資料，並邀請其他成員使用管理者功能。</p></div><button class="primary-btn" data-action="back-dashboard" type="button">回到報修總覽</button></div>' +
-      '<div class="settings-layout"><nav class="settings-nav"><button class="setting-tab active" type="button">個人帳號</button><button class="setting-tab" type="button" data-action="members-tab">管理成員</button><button class="setting-tab" type="button">通知設定</button></nav>' +
-      '<section class="settings-card" id="accountSettings"><h2>目前登入帳號</h2><p>' + (currentUser ? '目前帳號已連接 Supabase Auth。' : '尚未登入 Supabase 帳號。') + '</p><div class="profile-large"><div class="large-avatar">' + identityName().charAt(0).toUpperCase() + '</div><div><b>' + identityName() + '</b><small>' + identityRole() + ' · ' + identityEmail() + '</small></div></div><label>登入 Email<input id="accountEmail" type="email" value="' + identityEmail() + '" readonly></label><div class="form-row"><label>新密碼<input id="accountPassword" type="password" placeholder="請於 Supabase 修改密碼"></label><label>確認新密碼<input id="accountPasswordConfirm" type="password" placeholder="請於 Supabase 修改密碼"></label></div><div class="modal-actions"><button class="secondary-btn" type="button" data-action="cancel-settings">取消</button><button class="primary-btn" type="button" data-action="save-account">儲存帳號設定</button></div></section></div>';
-  }
-  function membersView() {
-    return '<div class="view-heading"><div><p class="eyebrow">TEAM ACCESS</p><h1>管理成員</h1><p class="subheading">新增成員並指定登入權限。</p></div><button class="primary-btn" data-action="back-dashboard" type="button">回到報修總覽</button></div><section class="settings-card members-card"><div class="panel-head compact-head"><div><h2>團隊成員</h2><p>成員角色來自 Supabase profiles 資料表。</p></div><button class="primary-btn" type="button" data-action="add-member">＋ 新增管理者</button></div><div class="member-list"><div class="member-row"><span class="large-avatar">' + identityName().charAt(0).toUpperCase() + '</span><div><b>' + identityName() + '</b><small>' + identityEmail() + '</small></div><span class="role-badge ' + (currentProfile && currentProfile.role === 'technician' ? 'technician' : 'admin') + '">' + identityRole() + '</span><button class="text-action" type="button" data-action="edit-member">編輯</button></div></div></section>';
-  }
-  function showView(view) {
-    if ((view === 'admin' || view === 'technician') && loginRequired(view)) return;
-    document.querySelectorAll('.nav-item').forEach(function (item) { item.classList.toggle('active', item.dataset.view === view); });
-    if (view === 'dashboard') { $('#appContent').innerHTML = dashboard; render(); bindDashboard(); return; }
-    if (view === 'settings') { $('#appContent').innerHTML = settingsView(); bindSettings(); return; }
-    var title = view === 'admin' ? '管理後台' : view === 'technician' ? '維修工作台' : view === 'completed' ? '已完成報修' : '我的報修';
-    var message = view === 'admin' ? '管理者登入成功。團隊成員、報修分類與服務位置都可以在這裡管理。' : view === 'technician' ? '維修工作台已開啟，可查看待接手與處理中的任務。' : view === 'settings' ? '系統設定已開啟，點選設定頁籤即可切換內容。' : view === 'completed' ? '這裡可以查看已完成的報修紀錄。' : '這裡可以查看你提出的報修單。';
-    $('#appContent').innerHTML = '<div class="view-heading"><div><p class="eyebrow">FIXFLOW</p><h1>' + title + '</h1><p class="subheading">' + message + '</p></div><button class="primary-btn" data-action="back-dashboard" type="button">回到報修總覽</button></div><section class="ticket-panel"><div class="panel-head"><div><h2>目前狀態</h2><p>所有操作都可以關閉或取消，不會誤送出資料。</p></div></div><div class="empty">功能介面已準備完成，後續可接入 Supabase 真實資料。</div></section>';
-  }
-  function bindSettings() {
-    document.querySelector('[data-action="members-tab"]').addEventListener('click', function () { $('#appContent').innerHTML = membersView(); });
-  }
-  function bindDashboard() { $('#newTicketBtn').addEventListener('click', function () { dialog('ticketDialog'); }); $('#searchInput').addEventListener('input', render); $('#statusFilter').addEventListener('change', render); }
-  document.querySelectorAll('.nav-item[data-view]').forEach(function (item) { item.addEventListener('click', function () { showView(item.dataset.view); }); });
-  $('#newTicketBtn').addEventListener('click', function () { dialog('ticketDialog'); }); $('#searchInput').addEventListener('input', render); $('#statusFilter').addEventListener('change', render);
-  $('#adminLoginBtn').addEventListener('click', function () { if (adminLoggedIn) info(identityName() + '｜' + identityRole(), '目前已透過 Supabase Auth 登入。'); else dialog('authDialog'); });
-  $('#profileBtn').addEventListener('click', function () { if (adminLoggedIn) info(identityName() + '｜' + identityRole(), identityEmail()); else dialog('authDialog'); }); $('#topProfileBtn').addEventListener('click', function () { $('#profileBtn').click(); });
-  $('#helpBtn').addEventListener('click', function () { info('使用指南', '點選左側導覽切換工作區；新增報修可隨時按取消，報修列的 ⋯ 可查看詳情。'); }); $('#notificationBtn').addEventListener('click', function () { info('通知中心', '目前有 2 則更新：FX-1024 已被接手，FX-1021 已完成。'); });
-  $('#ticketForm').addEventListener('submit', async function (event) {
-    event.preventDefault();
-    if (event.submitter && event.submitter.value === 'cancel') { closeDialog('ticketDialog'); return; }
-    if (!currentUser) { closeDialog('ticketDialog'); dialog('authDialog'); info('需要登入', '請先使用 Supabase Auth 登入，才能建立報修單。'); return; }
-    var form = new FormData(event.target);
-    var response = await fetch(window.FIXFLOW_CONFIG.url + '/rest/v1/tickets', {
-      method: 'POST', headers: Object.assign({}, apiHeaders(), { Prefer: 'return=representation' }),
-      body: JSON.stringify({ title: form.get('title'), location: form.get('location'), description: form.get('description'), priority: form.get('priority'), reporter_id: currentUser.id })
-    });
-    if (!response.ok) { var error = await response.json().catch(function () { return {}; }); info('建立失敗', error.message || '無法新增報修單，請確認登入狀態與資料庫權限。'); return; }
-    event.target.reset(); closeDialog('ticketDialog'); await loadTickets(); toast('報修單已寫入 Supabase'); showView('dashboard');
-  });
-  $('#authForm').addEventListener('submit', async function (event) { event.preventDefault(); if (event.submitter && event.submitter.value === 'cancel') { closeDialog('authDialog'); return; } var form = new FormData(event.target); var email = form.get('email'); var password = form.get('password'); if (hasSupabase()) { var response = await fetch(window.FIXFLOW_CONFIG.url + '/auth/v1/token?grant_type=password', { method: 'POST', headers: apiHeaders(), body: JSON.stringify({ email: email, password: password }) }); var result = response.ok ? await response.json() : { error_description: '請確認 Email 與密碼。' }; if (!response.ok || !result.access_token) { info('登入失敗', result.error_description || '請確認 Email 與密碼。'); return; } supabaseAccessToken = result.access_token; window.localStorage.setItem('fixflow-access-token', supabaseAccessToken); await syncSession(); if (!adminLoggedIn) { supabaseAccessToken = null; window.localStorage.removeItem('fixflow-access-token'); info('權限不足', '此帳號目前不是管理員或維修人員，請由管理員設定角色後再登入。'); return; } event.target.reset(); closeDialog('authDialog'); toast('Supabase 管理者登入成功'); showView('admin'); } else { info('無法連線', '目前未設定 Supabase，請先完成後端設定。'); } });
-  $('#ticketRows').addEventListener('click', function (event) { var button = event.target.closest('[data-id]'); if (!button) return; var ticket = tickets.find(function (t) { return t.id === button.dataset.id; }); if (ticket) { $('#detailTitle').textContent = ticket.title; dialog('detailDialog'); } });
-  $('#detailCloseBtn').addEventListener('click', function () { closeDialog('detailDialog'); });
-  document.addEventListener('click', function (event) { var close = event.target.closest('[data-close-dialog]'); if (close) closeDialog(close.dataset.closeDialog); if (event.target.closest('#infoCloseBtn') || event.target.closest('#infoOkBtn')) closeDialog('infoDialog'); if (event.target.closest('[data-action="back-dashboard"]')) showView('dashboard'); if (event.target.closest('[data-action="cancel-settings"]')) showView('dashboard'); if (event.target.closest('[data-action="save-account"]')) { toast('帳號設定已暫存（展示模式）'); } if (event.target.closest('[data-action="add-member"]')) { dialog('memberDialog'); } if (event.target.closest('[data-action="edit-member"]')) { dialog('memberDialog'); } if (event.target.closest('.filter-btn')) { $('#statusFilter').focus(); toast('請選擇要查看的報修狀態'); } });
-  $('#memberForm').addEventListener('submit', function (event) { event.preventDefault(); if (event.submitter && event.submitter.value === 'cancel') { closeDialog('memberDialog'); return; } var form = new FormData(event.target); var email = form.get('email'); var role = form.get('role') === 'admin' ? '管理員' : '維修人員'; event.target.reset(); closeDialog('memberDialog'); info('權限設定已儲存', email + ' 已標記為「' + role + '」。若該 Email 尚未存在 Supabase Auth，請先到 Supabase Authentication → Users 建立帳號。'); });
-  ['detailDialog', 'ticketDialog', 'authDialog', 'infoDialog', 'memberDialog'].forEach(function (id) { var el = $('#' + id); el.addEventListener('click', function (event) { if (event.target === el) el.close('cancel'); }); });
-  document.addEventListener('keydown', function (event) { if (event.key === 'Escape') document.querySelectorAll('dialog[open]').forEach(function (el) { el.close('cancel'); }); });
-  render();
-  initSupabase();
+  var statusText={pending:'待處理',in_progress:'處理中',resolved:'已完成'}, priorityText={low:'低',medium:'一般',high:'高',urgent:'緊急'};
+  var $=function(s){return document.querySelector(s);}, hasConfig=function(){return !!(config.url&&config.anonKey&&config.anonKey.indexOf('your-')!==0);};
+  var isStaff=function(){return !!(profile&&(profile.role==='admin'||profile.role==='technician'));};
+  var esc=function(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'})[c];});};
+  var headers=function(){return{apikey:config.anonKey,Authorization:'Bearer '+(token||config.anonKey),'Content-Type':'application/json'};};
+  async function api(path,opt){var r=await fetch(config.url+path,Object.assign({headers:headers()},opt||{})),b=await r.json().catch(function(){return null;});if(!r.ok)throw new Error((b&&(b.message||b.error_description||b.hint))||('HTTP '+r.status));return b;}
+  function dialog(id){var e=document.getElementById(id);if(e&&!e.open)e.showModal();} function closeDialog(id){var e=document.getElementById(id);if(e&&e.open)e.close('cancel');}
+  function info(t,m){$('#infoTitle').textContent=t;$('#infoMessage').textContent=m;dialog('infoDialog');}
+  function toast(m){var o=$('.toast');if(o)o.remove();var e=document.createElement('div');e.className='toast';e.textContent=m;document.body.appendChild(e);setTimeout(function(){if(e.parentNode)e.remove();},3000);}
+  function name(){return(profile&&profile.full_name)||(user&&user.email?user.email.split('@')[0]:'尚未登入');}
+  function role(){return profile&&profile.role==='admin'?'管理員':profile&&profile.role==='technician'?'維修人員':user?'一般使用者':'未登入';}
+  function updateIdentity(){var n=name(),p=$('#profileBtn');if(p){p.querySelector('.avatar').textContent=n.charAt(0).toUpperCase();p.querySelector('strong').textContent=n;p.querySelector('small').textContent=role();}if($('#topProfileBtn'))$('#topProfileBtn').textContent=n.charAt(0).toUpperCase();if($('#adminLoginBtn'))$('#adminLoginBtn').textContent=user?'✓ 已登入':'🔐 管理者登入';}
+  function normalize(x){return{dbId:x.id,id:x.ticket_no?'FX-'+x.ticket_no:x.id,title:x.title,description:x.description||'',location:x.location,priority:x.priority,status:x.status,reporter:x.reporter_name||(x.reporter&&x.reporter.full_name)||'匿名報修',reporterName:x.reporter_name||'',phone:x.contact_phone||'',address:x.address||'',assignee:x.assignee&&x.assignee.full_name||'尚未指派',assigneeId:x.assignee_id,time:x.updated_at?new Date(x.updated_at).toLocaleString('zh-TW'):'剛剛',icon:'✦'};}
+  async function loadSession(){if(!hasConfig()||!token){user=null;profile=null;updateIdentity();return;}try{user=await api('/auth/v1/user');var rows=await api('/rest/v1/profiles?select=id,full_name,role,avatar_url&id=eq.'+encodeURIComponent(user.id));profile=rows[0]||null;}catch(e){token=null;user=null;profile=null;localStorage.removeItem('fixflow-access-token');}updateIdentity();}
+  async function loadTickets(){if(!user){tickets=demoTickets.slice();render();return;}try{var rows=await api('/rest/v1/tickets?select=id,ticket_no,title,description,location,priority,status,reporter_id,assignee_id,created_at,updated_at,resolved_at,reporter_name,contact_phone,address,reporter:profiles!tickets_reporter_id_fkey(full_name),assignee:profiles!tickets_assignee_id_fkey(full_name)&order=created_at.desc');tickets=rows.map(normalize);}catch(e){info('讀取報修失敗',e.message);tickets=[];}render();}
+  function counts(){$('#pendingCount').textContent=tickets.filter(function(t){return t.status==='pending';}).length;$('#progressCount').textContent=tickets.filter(function(t){return t.status==='in_progress';}).length;$('#doneCount').textContent=tickets.filter(function(t){return t.status==='resolved';}).length;}
+  function row(t){return'<tr><td><div class="ticket-title"><span class="ticket-symbol">'+esc(t.icon)+'</span><div><div>'+esc(t.title)+'</div><small style="color:#a0aab0;font-weight:400">'+esc(t.id)+'</small></div></div></td><td>'+esc(t.location)+'</td><td><div class="person"><span class="mini-avatar">'+esc(t.reporter.charAt(0))+'</span>'+esc(t.reporter)+'</div></td><td><span class="priority '+esc(t.priority)+'">'+esc(priorityText[t.priority]||t.priority)+'</span></td><td><span class="pill '+esc(t.status)+'">'+esc(statusText[t.status]||t.status)+'</span></td><td>'+esc(t.time)+'</td><td><button class="row-menu" data-action="detail" data-id="'+esc(t.dbId||t.id)+'" type="button">•••</button></td></tr>';}
+  function render(){var b=$('#ticketRows');if(!b)return;var q=($('#searchInput').value||'').toLowerCase(),f=$('#statusFilter').value,shown=tickets.filter(function(t){return(f==='all'||t.status===f)&&(t.title+t.location+t.reporter+t.id).toLowerCase().indexOf(q)>=0;});b.innerHTML=shown.length?shown.map(row).join(''):'<tr><td colspan="7"><div class="empty">目前沒有符合條件的報修單。</div></td></tr>';$('#emptyState').hidden=true;counts();}
+  function viewMessage(t,m,h){return'<div class="view-heading"><div><p class="eyebrow">FIXFLOW</p><h1>'+esc(t)+'</h1><p class="subheading">'+esc(m)+'</p></div><button class="primary-btn" data-action="back-dashboard" type="button">回到報修總覽</button></div><section class="ticket-panel"><div class="panel-head"><div><h2>'+esc(h)+'</h2><p>資料會直接同步 Supabase。</p></div></div><div id="viewBody" class="table-wrap"><div class="empty">載入中…</div></div></section>';}
+  async function showView(v){activeView=v;if((v==='admin'||v==='technician'||v==='settings')&&!isStaff()){dialog('authDialog');return;}document.querySelectorAll('.nav-item').forEach(function(i){i.classList.toggle('active',i.dataset.view===v);});if(v==='dashboard'){$('#appContent').innerHTML=window.FIXFLOW_DASHBOARD;bindDashboard();render();return;}if(v==='settings'){$('#appContent').innerHTML=viewMessage('系統設定','管理團隊角色與個人帳號。','團隊成員');return renderMembers();}$('#appContent').innerHTML=viewMessage(v==='my-tickets'?'我的報修':v==='completed'?'已完成報修':v==='technician'?'維修工作台':'管理後台','查看並管理真實報修資料。',v==='my-tickets'?'我的報修':v==='completed'?'已完成':v==='technician'?'待處理與處理中':'全部報修');var list=tickets;if(v==='my-tickets')list=tickets.filter(function(t){return t.reporterName&&t.reporterName===name();});if(v==='completed')list=tickets.filter(function(t){return t.status==='resolved';});if(v==='technician')list=tickets.filter(function(t){return t.status!=='resolved';});$('#viewBody').innerHTML=miniTable(list);}
+  function miniTable(list){if(!list.length)return'<div class="empty">目前沒有資料。</div>';return'<div class="table-wrap"><table><thead><tr><th>報修單</th><th>位置</th><th>提出人</th><th>優先級</th><th>狀態</th><th>負責人</th><th></th></tr></thead><tbody>'+list.map(function(t){return'<tr><td>'+esc(t.id)+'　'+esc(t.title)+'</td><td>'+esc(t.location)+'</td><td>'+esc(t.reporter)+'</td><td><span class="priority '+esc(t.priority)+'">'+esc(priorityText[t.priority])+'</span></td><td><span class="pill '+esc(t.status)+'">'+esc(statusText[t.status])+'</span></td><td>'+esc(t.assignee)+'</td><td><button class="text-action" data-action="detail" data-id="'+esc(t.dbId)+'" type="button">詳情</button></td></tr>';}).join('')+'</tbody></table></div>';}
+  async function renderMembers(){try{var ms=await api('/rest/v1/profiles?select=id,full_name,role,created_at&order=created_at');$('#viewBody').innerHTML=ms.length?'<div class="member-list">'+ms.map(function(m){return'<div class="member-row"><span class="large-avatar">'+esc(m.full_name.charAt(0))+'</span><div><b>'+esc(m.full_name)+'</b><small>'+esc(m.id)+'</small></div><select data-member-id="'+esc(m.id)+'" class="member-role"><option value="reporter" '+(m.role==='reporter'?'selected':'')+'>一般使用者</option><option value="technician" '+(m.role==='technician'?'selected':'')+'>維修人員</option><option value="admin" '+(m.role==='admin'?'selected':'')+'>管理員</option></select></div>';}).join('')+'</div><p class="dialog-hint">新增 Auth 使用者後，重新整理此頁即可設定角色。</p>':'<div class="empty">目前沒有 profiles。</div>';}catch(e){$('#viewBody').innerHTML='<div class="empty">無法讀取成員：'+esc(e.message)+'</div>';}}
+  function bindDashboard(){$('#searchInput').addEventListener('input',render);$('#statusFilter').addEventListener('change',render);}
+  async function submitTicket(form){var d=new FormData(form);try{await api('/rest/v1/tickets',{method:'POST',headers:Object.assign({},headers(),{Prefer:'return=minimal'}),body:JSON.stringify({title:d.get('title'),location:d.get('location'),description:d.get('description'),priority:d.get('priority'),reporter_name:d.get('reporter_name')||name(),contact_phone:d.get('contact_phone'),address:d.get('address'),reporter_id:user?user.id:null})});form.reset();closeDialog('ticketDialog');await loadTickets();toast('報修單已寫入 Supabase');}catch(e){info('送出失敗',e.message);}}
+  async function login(form){var d=new FormData(form);try{var r=await api('/auth/v1/token?grant_type=password',{method:'POST',body:JSON.stringify({email:d.get('email'),password:d.get('password')})});token=r.access_token;localStorage.setItem('fixflow-access-token',token);await loadSession();closeDialog('authDialog');await loadTickets();toast('登入成功');}catch(e){info('登入失敗','請確認 Email、密碼與 Supabase Auth 設定。');}}
+  async function updateTicket(id,p){try{await api('/rest/v1/tickets?id=eq.'+encodeURIComponent(id),{method:'PATCH',headers:Object.assign({},headers(),{Prefer:'return=minimal'}),body:JSON.stringify(p)});await loadTickets();closeDialog('detailDialog');toast('報修單已更新');}catch(e){info('更新失敗',e.message);}}
+  function showDetail(id){var t=tickets.find(function(x){return String(x.dbId)===String(id)||String(x.id)===String(id);});if(!t)return;$('#detailTitle').textContent=t.title;var b=document.querySelector('#detailDialog .detail-modal');b.querySelector('.detail-meta').innerHTML='<span class="pill '+esc(t.status)+'">'+esc(statusText[t.status])+'</span><span>'+esc(t.id)+'</span><span>'+esc(t.time)+'</span>';b.querySelector('.detail-grid').innerHTML='<div><h4>問題描述</h4><p>'+esc(t.description||'未提供描述')+'</p><h4>聯絡資料</h4><p>'+esc(t.reporter)+(t.phone?'｜'+esc(t.phone):'')+(t.address?'｜'+esc(t.address):'')+'</p></div><aside><div class="detail-box"><span>負責人</span><b>'+esc(t.assignee)+'</b></div><div class="detail-box"><span>報修位置</span><b>'+esc(t.location)+'</b></div><div class="detail-box"><span>優先級</span><b class="priority '+esc(t.priority)+'">'+esc(priorityText[t.priority])+'</b></div>'+(isStaff()&&t.dbId?'<label>更新狀態<select id="detailStatus"><option value="pending" '+(t.status==='pending'?'selected':'')+'>待處理</option><option value="in_progress" '+(t.status==='in_progress'?'selected':'')+'>處理中</option><option value="resolved" '+(t.status==='resolved'?'selected':'')+'>已完成</option></select></label><button class="primary-btn" id="saveTicketStatus" type="button">儲存狀態</button>':'')+'</aside>';if(isStaff()&&t.dbId)$('#saveTicketStatus').addEventListener('click',function(){updateTicket(t.dbId,{status:$('#detailStatus').value,resolved_at:$('#detailStatus').value==='resolved'?new Date().toISOString():null});});dialog('detailDialog');}
+  function subscribeRealtime(){if(!window.supabase||!hasConfig())return;try{var c=window.supabase.createClient(config.url,config.anonKey);c.channel('fixflow-tickets').on('postgres_changes',{event:'*',schema:'public',table:'tickets'},function(){if(user)loadTickets();}).subscribe();}catch(e){console.warn('Realtime unavailable',e);}}
+  async function updateMember(id,r){try{await api('/rest/v1/profiles?id=eq.'+encodeURIComponent(id),{method:'PATCH',headers:Object.assign({},headers(),{Prefer:'return=minimal'}),body:JSON.stringify({role:r})});toast('成員角色已更新');}catch(e){info('角色更新失敗',e.message);}}
+  document.addEventListener('click',function(e){var n=e.target.closest('.nav-item[data-view]');if(n){showView(n.dataset.view);return;}var a=e.target.closest('[data-action]');if(a){if(a.dataset.action==='detail')showDetail(a.dataset.id);if(a.dataset.action==='back-dashboard')showView('dashboard');}if(e.target.closest('#newTicketBtn'))dialog('ticketDialog');if(e.target.closest('#adminLoginBtn')||e.target.closest('#profileBtn')||e.target.closest('#topProfileBtn')){if(user)info(name()+'｜'+role(),user.email||'已登入 Supabase');else dialog('authDialog');}if(e.target.closest('#helpBtn'))info('使用指南','公開使用者可以直接新增報修；管理員或維修人員登入後可查看、更新報修狀態。');if(e.target.closest('#notificationBtn'))info('通知中心','通知會隨報修資料更新；目前請直接查看報修列表。');if(e.target.closest('[data-close-dialog]'))closeDialog(e.target.closest('[data-close-dialog]').dataset.closeDialog);});
+  document.addEventListener('change',function(e){var s=e.target.closest('.member-role');if(s)updateMember(s.dataset.memberId,s.value);});
+  $('#ticketForm').addEventListener('submit',function(e){e.preventDefault();if(e.submitter&&e.submitter.value==='cancel')return closeDialog('ticketDialog');submitTicket(e.target);});
+  $('#authForm').addEventListener('submit',function(e){e.preventDefault();if(e.submitter&&e.submitter.value==='cancel')return closeDialog('authDialog');login(e.target);});
+  $('#detailCloseBtn').addEventListener('click',function(){closeDialog('detailDialog');});
+  ['detailDialog','ticketDialog','authDialog','infoDialog','memberDialog'].forEach(function(id){var el=$('#'+id);if(el)el.addEventListener('click',function(e){if(e.target===el)el.close('cancel');});});
+  window.FIXFLOW_DASHBOARD=$('#appContent').innerHTML;
+  (async function(){await loadSession();await loadTickets();subscribeRealtime();}());
 }());
