@@ -1,20 +1,36 @@
 # FixFlow｜現代化報修系統
 
-一個以 GitHub + Supabase 為核心的報修管理系統 MVP。前端目前可直接以靜態網站展示，`app.js` 內建 demo 資料；接入 Supabase 時，使用 `supabase-schema.sql` 建立資料表與 RLS。
+FixFlow 是以 GitHub Pages、Supabase Database、Supabase Auth 與 Realtime 建立的報修管理系統。
 
-## 本機預覽
+## 已完成的功能
 
-直接用瀏覽器開啟 `index.html` 即可預覽；也可以在 GitHub Pages 部署此專案。
+- 公開使用者新增報修：姓名、電話、地址、位置、優先級與問題描述
+- Supabase tickets 真實讀寫
+- 報修列表搜尋與狀態篩選
+- 報修詳情與聯絡資料
+- 管理員／維修人員更新報修狀態
+- 管理員查看團隊成員並修改角色
+- Supabase Auth Email／密碼登入
+- tickets Realtime 更新
+- GitHub Pages 靜態部署
 
 ## Supabase 設定
 
-1. 在 Supabase 建立新專案。
-2. 開啟 SQL Editor，執行 `supabase-schema.sql`。
-3. 設定 Auth 使用 Email 或 Google 登入。
-4. 複製 `supabase-config.example.js` 為 `supabase-config.js`，填入 Supabase API 值，並在 `index.html` 的 Supabase CDN 前加入 `<script src="supabase-config.js"></script>`。
+1. 在 Supabase SQL Editor 執行 `supabase-schema.sql`。
+2. 建立 Auth 使用者。
+3. 在 `public.profiles` 將使用者角色設定為 `admin` 或 `technician`。
+4. 將 `supabase-config.example.js` 複製為 `supabase-config.js`，填入 Project URL 與 publishable key。
 
-目前畫面使用 demo 資料，下一步可將 `app.js` 的讀寫替換為 `supabase.from('tickets')` 查詢，並用 Realtime 監聽報修單更新。
+`supabase-schema.sql` 可重複執行，會保留既有報修資料。不要把 secret/service-role key 放入前端。
+
+## 本機預覽
+
+直接開啟 `index.html`，或使用任何靜態檔案伺服器：
+
+```powershell
+python -m http.server 8765
+```
 
 ## GitHub Pages
 
-將此資料夾推送至 GitHub repository，至 Settings → Pages → Deploy from branch → `main` / root，即可部署。此專案不需要建置步驟。
+Settings → Pages → Deploy from branch → `main` / root。專案不需要建置步驟。
